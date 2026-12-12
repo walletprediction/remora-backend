@@ -1,0 +1,28 @@
+import express from "express";
+import cors from "cors";
+import { config } from "./config.js";
+import { state } from "./state.js";
+import * as engine from "./engine.js";
+
+const app = express();
+const origins = config.corsOrigins === "*" ? "*" : config.corsOrigins.split(",").map((s) => s.trim());
+app.use(cors({ origin: origins, methods: ["GET"] }));
+app.disable("x-powered-by");
+
+const started = Date.now();
+app.get("/", (_q, res) => res.json({ name: "remora-engine", endpoints: ["/health", "/api/status", "/api/trades"] }));
+app.get("/health", (_q, res) => res.json({ ok: true, mode: engine.mode(), uptime: Math.round((Date.now() - started) / 1000) }));
+app.get("/api/status", (_q, res) => res.json({
+  mode: engine.mode(), paused: config.paused, remoraCa: config.remoraCa || null, walletPubkey: engine.walletPubkey(),
+  vaultSol: state.vaultSol, feesClaimedSol: state.feesClaimedSol, realizedPnlSol: state.realizedPnlSol, buybackSol: state.buybackSol,
+  remoraBurned: state.remoraBurned, latchesRun: state.latchesRun, wins: state.wins, losses: state.losses,
+  rules: { takeProfitPct: config.takeProfitPct, stopLossPct: config.stopLossPct, maxHoldMs: config.maxHoldMs, minVol1hUsd: config.minVol1hUsd, minLiqUsd: config.minLiqUsd, maxPairAgeH: config.maxPairAgeH },
+  currentLeader: state.currentLeader, lastScan: state.lastScan, activePosition: state.activePosition,
+  recentTrades: state.trades.slice(0, 10), logs: state.logs.slice(0, 30), updatedAt: new Date().toISOString(),
+}));
+app.get("/api/trades", (_q, res) => res.json({ count: state.trades.length, trades: state.trades }));
+
+const server = app.listen(config.port, () => { console.log("remora-engine on :" + config.port + " mode=" + engine.mode()); engine.start(); });
+const shutdown = () => { engine.stop(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); };
+process.on("SIGTERM", shutdown); process.on("SIGINT", shutdown);
+process.on("unhandledRejection", (e) => console.error("unhandled", e));

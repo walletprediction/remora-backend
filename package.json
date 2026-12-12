@@ -1,0 +1,22 @@
+{
+  "name": "remora-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Remora ($REMORA) autonomous past-hour leader trading engine",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "scan": "node src/scanner.js"
+  },
+  "dependencies": {
+    "@solana/spl-token": "^0.4.9",
+    "@solana/web3.js": "^1.98.0",
+    "bs58": "^6.0.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
+  }
+}
