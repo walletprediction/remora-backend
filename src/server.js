@@ -36,21 +36,33 @@ function feesBlock(usd) {
 }
 
 const pick = (c) => ({ symbol: c.sym, name: c.name || c.sym, mint: c.mint, imageUrl: c.img || null, change1h: c.h1, volume1h: c.vol, liquidityUsd: c.liq, marketCap: c.mc, pairUrl: c.url, ageH: c.ageH ?? null });
+function rotationBlock() {
+  const ev = engine.rotationEval();
+  return { enabled: config.rotateEnabled, minHoldSec: config.rotateMinHoldSec, leadDeltaPct: config.rotateLeadDeltaPct, droppedMinH1: config.rotateDroppedMinH1,
+    count: state.rotations || 0, lastRotation: state.lastRotation || null, current: ev.heldMint ? ev : null };
+}
+
 function nextTargetBlock() {
   // nextTarget is always the coin Remora buys next: the #1 coin on the 1h radar. A held position is reported alongside it.
   const L = state.currentLeader, P = state.activePosition;
   const funded = !DRY && state.walletSol - config.solReserve >= config.minTradeSol;
+  const ev = P ? engine.rotationEval(P, L) : null;
   const holding = P ? { symbol: P.sym, mint: P.mint, pnlPct: P.pnlPct, entrySol: P.entrySol, openedAt: P.openedAt, paper: DRY, pairUrl: P.url } : null;
   if (!L) return { state: "none", symbol: null, statusText: "No coin is up this hour. Holding.", holding };
   const sameAsHeld = P && P.mint === L.mint;
-  const statusText = P
-    ? (sameAsHeld ? (DRY ? "Holding (paper)" : "Holding") : (DRY ? "Locked (paper). Holding $" + P.sym + " first" : "Locked. Holding $" + P.sym + " first, buys next after exit"))
-    : DRY ? "Locked (paper). Live buys start at launch" : funded ? "Locked. Buying next cycle" : "Locked. Buys when fees land";
+  let statusText;
+  if (P) {
+    if (sameAsHeld) statusText = DRY ? "Holding (paper)" : "Holding";
+    else if (!config.rotateEnabled) statusText = DRY ? "Locked (paper). Holding $" + P.sym + " first" : "Locked. Holding $" + P.sym + " first, buys next after exit";
+    else if (ev?.shouldRotate) statusText = "Outperforming $" + P.sym + " — rotates automatically";
+    else if (ev?.outperforms && !ev?.minHoldMet) statusText = "Outperforming $" + P.sym + " — rotates after " + Math.max(0, config.rotateMinHoldSec - (ev.heldSec || 0)) + "s min hold";
+    else statusText = "Next up — rotates if it keeps the lead";
+  } else statusText = DRY ? "Locked (paper). Live buys start at launch" : funded ? "Locked. Buying next cycle" : "Locked. Buys when fees land";
   return { ...pick(L), state: P ? "holding" : "locked", paper: DRY, statusText, holding };
 }
 
 app.get("/api/status", async (_q, res) => { const usd = await getSolUsd(); res.json({
-  fees: feesBlock(usd), nextTarget: nextTargetBlock(), solUsd: usd,
+  fees: feesBlock(usd), nextTarget: nextTargetBlock(), rotation: rotationBlock(), solUsd: usd,
   mode: engine.mode(), paused: config.paused, remoraCa: config.remoraCa || null, walletPubkey: engine.walletPubkey(),
   vaultSol: state.vaultSol, feesClaimedSol: state.feesClaimedSol, realizedPnlSol: state.realizedPnlSol, buybackSol: state.buybackSol,
   remoraBurned: state.remoraBurned, latchesRun: state.latchesRun, wins: state.wins, losses: state.losses,

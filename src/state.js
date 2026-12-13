@@ -8,7 +8,7 @@ const fresh = () => ({
   vaultSol: 0, feesClaimedSol: 0, realizedPnlSol: 0, buybackSol: 0, remoraBurned: "0",
   latchesRun: 0, wins: 0, losses: 0, lastClaimAt: 0, cooldowns: {},
   claimedCount: 0, lastFeeAt: 0, feeClaims: [], walletSol: 0, pendingSol: null, walletAt: 0,
-  currentLeader: null, lastScan: null, activePosition: null, trades: [], logs: [],
+  currentLeader: null, lastScan: null, radar: [], rotations: 0, lastRotation: null, activePosition: null, trades: [], logs: [],
 });
 
 export const state = (() => {

@@ -5,7 +5,7 @@ import { scan, priceUsd } from "./scanner.js";
 import * as chain from "./chain.js";
 
 const DRY = config.dryRun;
-let busy = false, monitorBusy = false, scanTimer, monTimer, walletTimer;
+let busy = false, monitorBusy = false, tradeBusy = false, scanTimer, monTimer, walletTimer;
 const short = (m) => m.slice(0, 4) + ".." + m.slice(-4);
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
 
@@ -131,8 +131,8 @@ async function buyAndBurn(sol) {
 
 async function monitor() {
   const p = state.activePosition;
-  if (!p || monitorBusy) return;
-  monitorBusy = true;
+  if (!p || monitorBusy || tradeBusy) return;
+  monitorBusy = true; tradeBusy = true;
   try {
     const m = await markSol(p);
     p.markSol = r4(m.sol); p.pnlPct = r4((m.sol / p.entrySol - 1) * 100); p.markedAt = new Date().toISOString(); p.markVia = m.via;
@@ -142,7 +142,49 @@ async function monitor() {
   } catch (e) {
     log("monitor $" + p.sym + ": " + e.message.slice(0, 140), "warn");
     if (Date.now() - Date.parse(p.openedAt) >= config.maxHoldMs + 10 * 60_000 && DRY) await exit(p, "max hold (stale price)", p.markSol);
-  } finally { monitorBusy = false; }
+  } finally { monitorBusy = false; tradeBusy = false; }
+}
+
+// ---- Leader rotation ----
+// While holding P, if a different coin L is #1 on the 1h radar, rotate when:
+//  - the position has been held at least ROTATE_MIN_HOLD_SEC, and
+//  - L's 1h move beats P's live 1h move by at least ROTATE_LEAD_DELTA_PCT points (and L is up on the hour),
+//    OR P has dropped out of the radar top 3 while L is up at least ROTATE_DROPPED_MIN_H1% on the hour.
+const sgn = (x) => (x == null ? "n/a" : (x >= 0 ? "+" : "") + Number(x).toFixed(1) + "%");
+export function rotationEval(P = state.activePosition, L = state.currentLeader, ranked = state.radar || [], now = Date.now()) {
+  const out = { enabled: config.rotateEnabled, heldMint: P?.mint ?? null, leaderMint: L?.mint ?? null, different: false, heldSec: null, minHoldMet: false, heldH1: null, heldRank: null, leaderH1: L?.h1 ?? null, leadGap: null, outperforms: false, shouldRotate: false };
+  if (!P || !L) return out;
+  out.heldSec = Math.round((now - Date.parse(P.openedAt)) / 1000);
+  out.minHoldMet = out.heldSec >= config.rotateMinHoldSec;
+  const idx = ranked.findIndex((c) => c.mint === P.mint);
+  out.heldRank = idx >= 0 ? idx + 1 : null;
+  out.heldH1 = idx >= 0 ? ranked[idx].h1 : null;
+  if (L.mint === P.mint) return out;
+  out.different = true;
+  const dropped = idx < 0 || idx >= 3;
+  if (out.heldH1 != null) out.leadGap = Math.round((L.h1 - out.heldH1) * 100) / 100;
+  const byGap = L.h1 > 0 && out.heldH1 != null && out.leadGap >= config.rotateLeadDeltaPct;
+  const byDrop = dropped && L.h1 >= config.rotateDroppedMinH1;
+  out.outperforms = byGap || byDrop;
+  out.why = byGap ? "lead gap" : byDrop ? "held coin out of top 3" : null;
+  const cd = state.cooldowns[L.mint];
+  out.leaderOnCooldown = !!(cd && now - cd < config.reentryCooldownMs);
+  out.shouldRotate = config.rotateEnabled && !config.paused && out.minHoldMet && out.outperforms && !out.leaderOnCooldown;
+  return out;
+}
+
+async function rotate(P, L, ev) {
+  const m = await markSol(P);
+  P.markSol = r4(m.sol); P.pnlPct = r4((m.sol / P.entrySol - 1) * 100);
+  const oldH1 = ev.heldH1, oldPnl = P.pnlPct;
+  await exit(P, "rotated", m.sol);
+  const rec = { at: new Date().toISOString(), from: { sym: P.sym, mint: P.mint, h1: oldH1, pnlPct: oldPnl }, to: { sym: L.sym, mint: L.mint, h1: L.h1 }, reason: ev.why, mode: mode() };
+  state.rotations = (state.rotations || 0) + 1;
+  state.lastRotation = rec;
+  log((DRY ? "[paper] " : "") + "rotated $" + P.sym + " (" + sgn(oldH1) + " 1h) -> $" + L.sym + " (" + sgn(L.h1) + " 1h), " + ev.why);
+  if (state.activePosition) return;
+  await enter(L);
+  save();
 }
 
 export async function tick() {
@@ -154,6 +196,7 @@ export async function tick() {
     state.lastScan = { source: s.source, pairsSeen: s.pairsSeen, unique: s.unique, clean: s.clean, rejected: s.rejected, ms: s.ms, at: s.scannedAt,
       top: s.candidates.slice(0, 8).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, h1: c.h1, vol: Math.round(c.vol), liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img })) };
     const L = s.leader;
+    state.radar = s.ranked || [];
     state.currentLeader = L ? { sym: L.sym, name: L.name, pool: L.pool, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd } : null;
     log(L ? "leader $" + L.sym + " +" + L.h1.toFixed(1) + "% 1h, $" + Math.round(L.vol / 1000) + "K vol (" + s.clean + "/" + s.unique + " clean)" : "no clean recent coin is up this hour, holding");
     if (config.paused) return;
@@ -161,6 +204,19 @@ export async function tick() {
       const cd = state.cooldowns[L.mint];
       if (cd && Date.now() - cd < config.reentryCooldownMs) log("$" + L.sym + " on cooldown, skipping");
       else await enter(L);
+    } else if (state.activePosition && L && config.rotateEnabled) {
+      const ev = rotationEval(state.activePosition, L, state.radar);
+      if (ev.different && ev.outperforms && !ev.minHoldMet) log("$" + L.sym + " (" + sgn(L.h1) + " 1h) outperforms held $" + state.activePosition.sym + " (" + sgn(ev.heldH1) + " 1h), rotating after " + config.rotateMinHoldSec + "s min hold");
+      else if (ev.shouldRotate) {
+        // Let an in-flight monitor pass (TP/SL/time exit) finish first.
+        for (let i = 0; i < 100 && tradeBusy; i++) await new Promise((r) => setTimeout(r, 200));
+        if (!tradeBusy && state.activePosition && state.activePosition.mint === ev.heldMint) {
+          tradeBusy = true;
+          try { await rotate(state.activePosition, L, ev); }
+          catch (e) { log("rotation failed: " + e.message.slice(0, 160), "error"); }
+          finally { tradeBusy = false; }
+        }
+      }
     }
     save();
   } catch (e) {
@@ -170,7 +226,8 @@ export async function tick() {
 
 export function start() {
   log("engine online in " + mode().toUpperCase() + (DRY ? " (paper " + config.paperStakeSol + " SOL stake)" : " wallet " + short(walletPubkey())) +
-    ", TP +" + config.takeProfitPct + "% SL " + config.stopLossPct + "% max hold " + Math.round(config.maxHoldMs / 60000) + "m");
+    ", TP +" + config.takeProfitPct + "% SL " + config.stopLossPct + "% max hold " + Math.round(config.maxHoldMs / 60000) + "m" +
+    (config.rotateEnabled ? ", rotate after " + config.rotateMinHoldSec + "s when #1 leads by " + config.rotateLeadDeltaPct + " pts" : ", rotation off"));
   tick(); refreshWallet();
   walletTimer = setInterval(refreshWallet, 15_000);
   scanTimer = setInterval(tick, config.scanIntervalMs);

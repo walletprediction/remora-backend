@@ -30,6 +30,12 @@ export const config = {
   maxHoldMs: num("MAX_HOLD_MS", 55 * 60_000),
   monitorMs: num("MONITOR_MS", 15_000),
 
+  // Leader rotation: switch the held coin to a stronger #1 leader mid-trade
+  rotateEnabled: str("ROTATE_ENABLED", "true").toLowerCase() !== "false",
+  rotateMinHoldSec: num("ROTATE_MIN_HOLD_SEC", 180),
+  rotateLeadDeltaPct: num("ROTATE_LEAD_DELTA_PCT", 15),
+  rotateDroppedMinH1: num("ROTATE_DROPPED_MIN_H1", 20), // leader 1h needed when the held coin fell out of the top 3
+
   // Sizing
   maxTradeSol: num("MAX_TRADE_SOL", 2),
   minTradeSol: num("MIN_TRADE_SOL", 0.05),

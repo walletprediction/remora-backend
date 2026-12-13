@@ -90,7 +90,7 @@ export async function scan() {
   clean.length = 0; clean.push(...bySym.values());
   clean.sort((a, b) => b.h1 - a.h1 || b.vol - a.vol);
   const leader = clean[0] && clean[0].h1 > 0 ? clean[0] : null;
-  return { leader, candidates: clean.slice(0, 10), source, pairsSeen: raw.length, unique: best.size, clean: clean.length, rejected, ms: Date.now() - t0, scannedAt: new Date().toISOString() };
+  return { leader, candidates: clean.slice(0, 10), ranked: clean.map((c) => ({ mint: c.mint, sym: c.sym, h1: c.h1 })), source, pairsSeen: raw.length, unique: best.size, clean: clean.length, rejected, ms: Date.now() - t0, scannedAt: new Date().toISOString() };
 }
 
 // Spot USD price for a mint (DexScreener, then GeckoTerminal).
