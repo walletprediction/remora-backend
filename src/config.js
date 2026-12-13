@@ -17,7 +17,7 @@ export const config = {
   paused: str("ENGINE_PAUSED", "false").toLowerCase() === "true",
 
   // Scanner
-  scanIntervalMs: num("SCAN_INTERVAL_MS", 120_000),
+  scanIntervalMs: num("SCAN_INTERVAL_MS", 60_000),
   maxPairAgeH: num("MAX_PAIR_AGE_H", 72),
   minVol1hUsd: num("MIN_VOL_1H_USD", 5_000),
   minLiqUsd: num("MIN_LIQ_USD", 8_000),

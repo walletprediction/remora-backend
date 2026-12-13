@@ -152,7 +152,7 @@ export async function tick() {
     await refreshVault();
     const s = await scan();
     state.lastScan = { source: s.source, pairsSeen: s.pairsSeen, unique: s.unique, clean: s.clean, rejected: s.rejected, ms: s.ms, at: s.scannedAt,
-      top: s.candidates.slice(0, 5).map((c) => ({ sym: c.sym, mint: c.mint, h1: c.h1, vol: Math.round(c.vol), liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img })) };
+      top: s.candidates.slice(0, 8).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, h1: c.h1, vol: Math.round(c.vol), liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img })) };
     const L = s.leader;
     state.currentLeader = L ? { sym: L.sym, name: L.name, pool: L.pool, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd } : null;
     log(L ? "leader $" + L.sym + " +" + L.h1.toFixed(1) + "% 1h, $" + Math.round(L.vol / 1000) + "K vol (" + s.clean + "/" + s.unique + " clean)" : "no clean recent coin is up this hour, holding");
