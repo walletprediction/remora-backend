@@ -37,18 +37,16 @@ function feesBlock(usd) {
 
 const pick = (c) => ({ symbol: c.sym, name: c.name || c.sym, mint: c.mint, imageUrl: c.img || null, change1h: c.h1, volume1h: c.vol, liquidityUsd: c.liq, marketCap: c.mc, pairUrl: c.url, ageH: c.ageH ?? null });
 function nextTargetBlock() {
+  // nextTarget is always the coin Remora buys next: the #1 coin on the 1h radar. A held position is reported alongside it.
   const L = state.currentLeader, P = state.activePosition;
   const funded = !DRY && state.walletSol - config.solReserve >= config.minTradeSol;
-  const up = L ? pick(L) : null;
-  if (P) {
-    const hit = (state.lastScan?.top || []).find((c) => c.mint === P.mint) || (L && L.mint === P.mint ? L : null);
-    const held = pick({ sym: P.sym, name: P.name, mint: P.mint, img: P.img || hit?.img, h1: hit?.h1 ?? P.entryH1, vol: hit?.vol ?? P.vol, liq: hit?.liq ?? P.liq, mc: hit?.mc ?? P.mc, url: P.url });
-    return { ...held, state: "holding", paper: DRY, statusText: DRY ? "Holding (paper)" : "Holding", pnlPct: P.pnlPct, entrySol: P.entrySol, openedAt: P.openedAt,
-      upNext: up && up.mint !== P.mint ? up : null };
-  }
-  if (!up) return { state: "none", statusText: "No coin is up this hour. Holding.", symbol: null };
-  return { ...up, state: "locked", paper: DRY, upNext: null,
-    statusText: DRY ? "Locked (paper) — live buys start at launch" : funded ? "Locked — buying next cycle" : "Locked — buys when fees land" };
+  const holding = P ? { symbol: P.sym, mint: P.mint, pnlPct: P.pnlPct, entrySol: P.entrySol, openedAt: P.openedAt, paper: DRY, pairUrl: P.url } : null;
+  if (!L) return { state: "none", symbol: null, statusText: "No coin is up this hour. Holding.", holding };
+  const sameAsHeld = P && P.mint === L.mint;
+  const statusText = P
+    ? (sameAsHeld ? (DRY ? "Holding (paper)" : "Holding") : (DRY ? "Locked (paper). Holding $" + P.sym + " first" : "Locked. Holding $" + P.sym + " first, buys next after exit"))
+    : DRY ? "Locked (paper). Live buys start at launch" : funded ? "Locked. Buying next cycle" : "Locked. Buys when fees land";
+  return { ...pick(L), state: P ? "holding" : "locked", paper: DRY, statusText, holding };
 }
 
 app.get("/api/status", async (_q, res) => { const usd = await getSolUsd(); res.json({
