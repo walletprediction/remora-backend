@@ -5,7 +5,7 @@ import { scan, priceUsd } from "./scanner.js";
 import * as chain from "./chain.js";
 
 const DRY = config.dryRun;
-let busy = false, monitorBusy = false, scanTimer, monTimer;
+let busy = false, monitorBusy = false, scanTimer, monTimer, walletTimer;
 const short = (m) => m.slice(0, 4) + ".." + m.slice(-4);
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
 
@@ -30,12 +30,31 @@ async function claimFees() {
     const sig = await chain.collectCreatorFee();
     const after = await chain.solBalance();
     const got = Math.max(0, after - before);
-    state.feesClaimedSol = r4(state.feesClaimedSol + got);
-    log("claimed " + got.toFixed(4) + " SOL creator fees " + chain.solscan(sig));
-    addTrade({ kind: "claim", at: new Date().toISOString(), sol: r4(got), sig, url: chain.solscan(sig) });
+    log("claim tx " + chain.solscan(sig) + " netted " + got.toFixed(4) + " SOL");
+    if (got > 0) {
+      state.feesClaimedSol = r4(state.feesClaimedSol + got);
+      state.claimedCount++; state.lastFeeAt = Date.now();
+      state.feeClaims.unshift({ time: new Date().toISOString(), amountSol: r4(got), txSig: sig });
+      state.feeClaims.length = Math.min(state.feeClaims.length, 50);
+      log("claimed " + got.toFixed(4) + " SOL creator fees");
+      addTrade({ kind: "claim", at: new Date().toISOString(), sol: r4(got), sig, url: chain.solscan(sig) });
+    }
+    state.walletSol = r4(after); state.walletAt = Date.now();
   } catch (e) {
     log("fee claim skipped: " + e.message.slice(0, 160), "warn");
   }
+}
+
+// Real on-chain numbers for the site: wallet SOL and unclaimed creator fees. Live mode only, never faked.
+let walletBusy = false;
+async function refreshWallet() {
+  if (DRY || walletBusy || !chain.wallet()) return;
+  walletBusy = true;
+  try {
+    state.walletSol = r4(await chain.solBalance()); state.walletAt = Date.now();
+    try { state.pendingSol = r4(await chain.pendingCreatorFeeSol()); } catch { state.pendingSol = null; }
+  } catch (e) { log("wallet read failed: " + e.message.slice(0, 100), "warn"); }
+  finally { walletBusy = false; }
 }
 
 async function refreshVault() {
@@ -50,7 +69,7 @@ async function enter(leader) {
   if (stake < config.minTradeSol) { log("vault " + state.vaultSol.toFixed(3) + " SOL below min stake, waiting for fees"); return; }
   const entryPriceUsd = leader.priceUsd || (await priceUsd(leader.mint));
   const p = { id: Date.now().toString(36), mint: leader.mint, sym: leader.sym, pool: leader.pool, url: leader.url, entrySol: r4(stake), entryPriceUsd,
-    entryH1: leader.h1, openedAt: new Date().toISOString(), tokensRaw: null, route: null, entrySig: null, markSol: stake, pnlPct: 0, mode: mode() };
+    entryH1: leader.h1, name: leader.name, img: leader.img, vol: Math.round(leader.vol), liq: Math.round(leader.liq), mc: Math.round(leader.mc), openedAt: new Date().toISOString(), tokensRaw: null, route: null, entrySig: null, markSol: stake, pnlPct: 0, mode: mode() };
   if (DRY) {
     try { const q = await chain.jupQuote(SOL_MINT, leader.mint, BigInt(Math.floor(stake * LAMPORTS))); p.tokensRaw = q.outAmount; p.route = "jupiter quote"; }
     catch { p.route = "price feed"; }
@@ -135,7 +154,7 @@ export async function tick() {
     state.lastScan = { source: s.source, pairsSeen: s.pairsSeen, unique: s.unique, clean: s.clean, rejected: s.rejected, ms: s.ms, at: s.scannedAt,
       top: s.candidates.slice(0, 5).map((c) => ({ sym: c.sym, mint: c.mint, h1: c.h1, vol: Math.round(c.vol), liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img })) };
     const L = s.leader;
-    state.currentLeader = L ? { sym: L.sym, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd } : null;
+    state.currentLeader = L ? { sym: L.sym, name: L.name, pool: L.pool, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd } : null;
     log(L ? "leader $" + L.sym + " +" + L.h1.toFixed(1) + "% 1h, $" + Math.round(L.vol / 1000) + "K vol (" + s.clean + "/" + s.unique + " clean)" : "no clean recent coin is up this hour, holding");
     if (config.paused) return;
     if (!state.activePosition && L) {
@@ -152,8 +171,9 @@ export async function tick() {
 export function start() {
   log("engine online in " + mode().toUpperCase() + (DRY ? " (paper " + config.paperStakeSol + " SOL stake)" : " wallet " + short(walletPubkey())) +
     ", TP +" + config.takeProfitPct + "% SL " + config.stopLossPct + "% max hold " + Math.round(config.maxHoldMs / 60000) + "m");
-  tick();
+  tick(); refreshWallet();
+  walletTimer = setInterval(refreshWallet, 15_000);
   scanTimer = setInterval(tick, config.scanIntervalMs);
   monTimer = setInterval(monitor, config.monitorMs);
 }
-export function stop() { clearInterval(scanTimer); clearInterval(monTimer); }
+export function stop() { clearInterval(scanTimer); clearInterval(monTimer); clearInterval(walletTimer); }

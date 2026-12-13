@@ -18,6 +18,16 @@ export async function solBalance() {
   return (await conn.getBalance(wallet().publicKey, "confirmed")) / LAMPORTS_PER_SOL;
 }
 
+// Unclaimed pump.fun creator fees sitting in this wallet's creator vault PDA (SOL). null if not readable.
+const PUMP_PROGRAM = new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
+export async function pendingCreatorFeeSol() {
+  const [vault] = PublicKey.findProgramAddressSync([Buffer.from("creator-vault"), wallet().publicKey.toBuffer()], PUMP_PROGRAM);
+  const info = await conn.getAccountInfo(vault, "confirmed");
+  if (!info) return 0;
+  const rent = await conn.getMinimumBalanceForRentExemption(info.data.length);
+  return Math.max(0, info.lamports - rent) / LAMPORTS_PER_SOL;
+}
+
 // Raw token balance (bigint) across all accounts for a mint, plus accounts for burning.
 export async function tokenHoldings(mint) {
   const owner = wallet().publicKey;
