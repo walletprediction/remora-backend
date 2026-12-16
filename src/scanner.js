@@ -1,4 +1,4 @@
-// Past-hour leader scanner: GeckoTerminal trending + new pools, DexScreener fallback.
+// Past-5-minute leader scanner: GeckoTerminal trending + new pools, DexScreener fallback.
 import { config } from "./config.js";
 import { getJSON } from "./http.js";
 
@@ -14,12 +14,12 @@ async function geckoPage(path) {
   return (j.data || []).map((p) => {
     const a = p.attributes || {};
     const bt = p.relationships?.base_token?.data?.id || "";
-    const tx = a.transactions?.h1 || {};
+    const tx = a.transactions?.m5 || {};
     const sym = String(a.name || "").split(" / ")[0];
     return {
       mint: bt.replace(/^solana_/, ""), sym, name: sym, pool: a.address, dex: p.relationships?.dex?.data?.id || null,
       url: "https://dexscreener.com/solana/" + a.address, img: imgs.get(bt) || null,
-      h1: n(a.price_change_percentage?.h1), vol: n(a.volume_usd?.h1), liq: n(a.reserve_in_usd),
+      h1: n(a.price_change_percentage?.m5), vol: n(a.volume_usd?.m5), vol1h: n(a.volume_usd?.h1), liq: n(a.reserve_in_usd),
       mc: n(a.market_cap_usd) || n(a.fdv_usd), priceUsd: n(a.base_token_price_usd),
       buys: n(tx.buys), sells: n(tx.sells), buyers: n(tx.buyers), sellers: n(tx.sellers),
       ageH: a.pool_created_at ? (Date.now() - Date.parse(a.pool_created_at)) / HOUR : 9999, src: "gecko",
@@ -29,8 +29,8 @@ async function geckoPage(path) {
 
 async function fromGecko() {
   const res = await Promise.allSettled([
-    geckoPage("/trending_pools?duration=1h&page=1&include=base_token"),
-    geckoPage("/trending_pools?duration=1h&page=2&include=base_token"),
+    geckoPage("/trending_pools?duration=5m&page=1&include=base_token"),
+    geckoPage("/trending_pools?duration=5m&page=2&include=base_token"),
     geckoPage("/new_pools?page=1&include=base_token"),
     geckoPage("/new_pools?page=2&include=base_token"),
   ]);
@@ -39,8 +39,8 @@ async function fromGecko() {
 
 const dexMap = (p) => ({
   mint: p.baseToken.address, sym: p.baseToken.symbol, name: p.baseToken.name, pool: p.pairAddress, dex: p.dexId, url: p.url,
-  img: p.info?.imageUrl || null, h1: n(p.priceChange?.h1), vol: n(p.volume?.h1), liq: n(p.liquidity?.usd), mc: n(p.marketCap || p.fdv),
-  priceUsd: n(p.priceUsd), buys: n(p.txns?.h1?.buys), sells: n(p.txns?.h1?.sells), buyers: null, sellers: null,
+  img: p.info?.imageUrl || null, h1: n(p.priceChange?.m5), vol: n(p.volume?.m5), vol1h: n(p.volume?.h1), liq: n(p.liquidity?.usd), mc: n(p.marketCap || p.fdv),
+  priceUsd: n(p.priceUsd), buys: n(p.txns?.m5?.buys), sells: n(p.txns?.m5?.sells), buyers: null, sellers: null,
   ageH: p.pairCreatedAt ? (Date.now() - p.pairCreatedAt) / HOUR : 9999, src: "dexscreener",
 });
 
@@ -61,7 +61,7 @@ function reject(x) {
   if (!x.mint || !x.sym) return "no mint";
   if (SKIP.has(String(x.sym).toUpperCase())) return "major";
   if (x.ageH > config.maxPairAgeH) return "old";
-  if (x.vol < config.minVol1hUsd) return "low vol";
+  if ((x.vol1h ?? x.vol) < config.minVol1hUsd) return "low vol";
   if (x.liq < config.minLiqUsd) return "low liq";
   if (x.h1 > config.maxH1Pct) return "spike";
   if (x.sells < 5) return "no sells (honeypot risk)";

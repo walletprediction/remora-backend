@@ -46,7 +46,7 @@ export const config = {
   priorityFeeSol: num("PRIORITY_FEE_SOL", 0.0005),
 
   // Fees
-  claimIntervalMs: num("CLAIM_INTERVAL_MS", 10 * 60_000),
+  claimIntervalMs: num("CLAIM_INTERVAL_MS", 5_000),
 
   // APIs (Jupiter v6 schema; lite-api is the current free host of the same /quote + /swap endpoints)
   jupApi: str("JUP_API_BASE", "https://lite-api.jup.ag/swap/v1").replace(/\/$/, ""),

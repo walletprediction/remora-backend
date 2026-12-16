@@ -1,4 +1,4 @@
-// Remora engine: claim creator fees -> latch the past-hour leader -> TP/SL/time exit -> profit buys + burns $REMORA.
+// Remora engine: claim creator fees -> latch the past-5-minute leader -> TP/SL/time exit -> profit buys + burns $REMORA.
 import { config, SOL_MINT, LAMPORTS } from "./config.js";
 import { state, save, log, addTrade } from "./state.js";
 import { scan, priceUsd } from "./scanner.js";
@@ -22,8 +22,10 @@ async function markSol(p) {
   return { sol: p.entrySol * (px / p.entryPriceUsd), via: "price", px };
 }
 
+let claimBusy = false;
 async function claimFees() {
-  if (DRY || Date.now() - state.lastClaimAt < config.claimIntervalMs) return;
+  if (DRY || claimBusy || Date.now() - state.lastClaimAt < config.claimIntervalMs) return;
+  claimBusy = true;
   state.lastClaimAt = Date.now();
   try {
     const before = await chain.solBalance();
@@ -42,7 +44,7 @@ async function claimFees() {
     state.walletSol = r4(after); state.walletAt = Date.now();
   } catch (e) {
     log("fee claim skipped: " + e.message.slice(0, 160), "warn");
-  }
+  } finally { claimBusy = false; }
 }
 
 // Real on-chain numbers for the site: wallet SOL and unclaimed creator fees. Live mode only, never faked.
@@ -110,7 +112,8 @@ async function exit(p, reason, markSolNow) {
 async function buyAndBurn(sol) {
   sol = r4(sol);
   if (sol <= 0) return;
-  if (DRY || !config.remoraCa) {
+  // Dev wallet must not buy or sell $REMORA. Profit stays as SOL in this wallet.
+  if (true || DRY || !config.remoraCa) {
     state.buybackSol = r4(state.buybackSol + sol);
     log("[paper] profit " + sol.toFixed(4) + " SOL routed to $REMORA buy + burn");
     addTrade({ kind: "buyback", mode: "dry_run", at: new Date().toISOString(), sol });
@@ -181,7 +184,7 @@ async function rotate(P, L, ev) {
   const rec = { at: new Date().toISOString(), from: { sym: P.sym, mint: P.mint, h1: oldH1, pnlPct: oldPnl }, to: { sym: L.sym, mint: L.mint, h1: L.h1 }, reason: ev.why, mode: mode() };
   state.rotations = (state.rotations || 0) + 1;
   state.lastRotation = rec;
-  log((DRY ? "[paper] " : "") + "rotated $" + P.sym + " (" + sgn(oldH1) + " 1h) -> $" + L.sym + " (" + sgn(L.h1) + " 1h), " + ev.why);
+  log((DRY ? "[paper] " : "") + "rotated $" + P.sym + " (" + sgn(oldH1) + " 5m) -> $" + L.sym + " (" + sgn(L.h1) + " 5m), " + ev.why);
   if (state.activePosition) return;
   await enter(L);
   save();
@@ -198,7 +201,7 @@ export async function tick() {
     const L = s.leader;
     state.radar = s.ranked || [];
     state.currentLeader = L ? { sym: L.sym, name: L.name, pool: L.pool, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd } : null;
-    log(L ? "leader $" + L.sym + " +" + L.h1.toFixed(1) + "% 1h, $" + Math.round(L.vol / 1000) + "K vol (" + s.clean + "/" + s.unique + " clean)" : "no clean recent coin is up this hour, holding");
+    log(L ? "leader $" + L.sym + " +" + L.h1.toFixed(1) + "% 5m, $" + Math.round(L.vol / 1000) + "K vol (" + s.clean + "/" + s.unique + " clean)" : "no clean recent coin is up in the last 5 minutes, holding");
     if (config.paused) return;
     if (!state.activePosition && L) {
       const cd = state.cooldowns[L.mint];
@@ -231,6 +234,7 @@ export function start() {
   tick(); refreshWallet();
   walletTimer = setInterval(refreshWallet, 15_000);
   scanTimer = setInterval(tick, config.scanIntervalMs);
+  setInterval(() => { claimFees().catch((err) => log("fee claim skipped: " + err.message.slice(0, 160), "warn")); }, config.claimIntervalMs);
   monTimer = setInterval(monitor, config.monitorMs);
 }
 export function stop() { clearInterval(scanTimer); clearInterval(monTimer); clearInterval(walletTimer); }
