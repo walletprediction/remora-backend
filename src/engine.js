@@ -199,7 +199,7 @@ export async function tick() {
     state.lastScan = { source: s.source, pairsSeen: s.pairsSeen, unique: s.unique, clean: s.clean, rejected: s.rejected, ms: s.ms, at: s.scannedAt,
       window: "5m", minGlobalFeesSol: config.minGlobalFeesSol,
       top: s.candidates.slice(0, 8).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, h1: c.h1, m5: c.m5, vol: Math.round(c.vol), liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img, globalFeesSol: c.globalFeesSol, graduated: true })),
-      eligible: (s.eligible || []).slice(0, 25).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, m5: r4(c.m5), globalFeesSol: c.globalFeesSol, graduated: true, onchainCurveComplete: c.onchainComplete, launchpad: c.launchpad, graduatedAt: c.graduatedAt, liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img, buyable: !!c.buyable, skip: c.skip || null })) };
+      eligible: (s.eligible || []).filter((c) => c.buyable).concat((s.eligible || []).filter((c) => !c.buyable).slice(0, 20)).sort((a, b) => b.m5 - a.m5).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, m5: r4(c.m5), globalFeesSol: c.globalFeesSol, graduated: true, onchainCurveComplete: c.onchainComplete, launchpad: c.launchpad, graduatedAt: c.graduatedAt, liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img, buyable: !!c.buyable, skip: c.skip || null })) };
     const L = s.leader;
     state.radar = s.ranked || [];
     state.currentLeader = L ? { sym: L.sym, name: L.name, pool: L.pool, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd, m5: L.m5, globalFeesSol: L.globalFeesSol, graduated: true } : null;
