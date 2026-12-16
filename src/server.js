@@ -6,6 +6,7 @@ import * as engine from "./engine.js";
 import { priceUsd } from "./scanner.js";
 import { SOL_MINT } from "./config.js";
 import { solscan } from "./chain.js";
+import * as feepot from "./feepot.js";
 
 const app = express();
 const origins = config.corsOrigins === "*" ? "*" : config.corsOrigins.split(",").map((s) => s.trim());
@@ -14,7 +15,7 @@ app.disable("x-powered-by");
 
 const started = Date.now();
 app.get("/", (_q, res) => res.json({ name: "remora-engine", endpoints: ["/health", "/api/status", "/api/trades"] }));
-app.get("/health", (_q, res) => res.json({ ok: true, mode: engine.mode(), uptime: Math.round((Date.now() - started) / 1000) }));
+app.get("/health", (_q, res) => res.json({ ok: true, mode: engine.mode(), uptime: Math.round((Date.now() - started) / 1000), feeRule: "claimed-fees-only", feePotSol: feepot.feePotSol(), commit: process.env.RENDER_GIT_COMMIT || null }));
 let solUsd = null, solUsdAt = 0;
 async function getSolUsd() {
   if (Date.now() - solUsdAt > 60_000) { solUsdAt = Date.now(); try { solUsd = await priceUsd(SOL_MINT); } catch {} }
@@ -45,7 +46,7 @@ function rotationBlock() {
 function nextTargetBlock() {
   // nextTarget is always the coin Remora buys next: the #1 coin on the 1h radar. A held position is reported alongside it.
   const L = state.currentLeader, P = state.activePosition;
-  const funded = !DRY && state.walletSol - config.solReserve >= config.minTradeSol;
+  const funded = !DRY && feepot.feePotSol() >= config.minTradeSol;
   const ev = P ? engine.rotationEval(P, L) : null;
   const holding = P ? { symbol: P.sym, mint: P.mint, pnlPct: P.pnlPct, entrySol: P.entrySol, openedAt: P.openedAt, paper: DRY, pairUrl: P.url } : null;
   if (!L) return { state: "none", symbol: null, statusText: "No eligible coin is up in the last 5 minutes. Holding.", holding };
@@ -64,6 +65,7 @@ function nextTargetBlock() {
 app.get("/api/status", async (_q, res) => { const usd = await getSolUsd(); res.json({
   fees: feesBlock(usd), nextTarget: nextTargetBlock(), rotation: rotationBlock(), solUsd: usd,
   mode: engine.mode(), paused: config.paused, remoraCa: config.remoraCa || null, walletPubkey: engine.walletPubkey(),
+  feePotSol: feepot.feePotSol(), feeRule: "claimed-fees-only", feePotRestoredFromDisk: feepot.feePotLoaded(), commit: process.env.RENDER_GIT_COMMIT || null,
   vaultSol: state.vaultSol, feesClaimedSol: state.feesClaimedSol, realizedPnlSol: state.realizedPnlSol, buybackSol: state.buybackSol,
   remoraBurned: state.remoraBurned, latchesRun: state.latchesRun, wins: state.wins, losses: state.losses,
   rules: { window: "5m", minGlobalFeesSol: config.minGlobalFeesSol, graduatedOnly: true, claimIntervalMs: config.claimIntervalMs, takeProfitPct: config.takeProfitPct, stopLossPct: config.stopLossPct, maxHoldMs: config.maxHoldMs, minVol1hUsd: config.minVol1hUsd, minLiqUsd: config.minLiqUsd, maxPairAgeH: config.maxPairAgeH },

@@ -41,6 +41,8 @@ export const config = {
   maxTradeSol: num("MAX_TRADE_SOL", 2),
   minTradeSol: num("MIN_TRADE_SOL", 0.05),
   solReserve: num("SOL_RESERVE", 0.03),
+  // Non-fee SOL the dev keeps in the wallet (e.g. dev-buy proceeds). Live buys never dip into it. 0 = rely on the fee pot alone.
+  devReserveSol: num("DEV_RESERVE_SOL", 0),
   paperStakeSol: num("PAPER_STAKE_SOL", 1),
   buybackShare: num("BUYBACK_SHARE", 1), // share of net profit that buys + burns $REMORA
   slippageBps: num("SLIPPAGE_BPS", 1_500),

@@ -3,6 +3,7 @@ import { config, SOL_MINT, LAMPORTS } from "./config.js";
 import { state, save, log, addTrade } from "./state.js";
 import { scan, priceUsd } from "./scanner.js";
 import * as chain from "./chain.js";
+import * as feepot from "./feepot.js";
 
 const DRY = config.dryRun;
 let busy = false, monitorBusy = false, tradeBusy = false, scanTimer, monTimer, walletTimer;
@@ -11,6 +12,18 @@ const r4 = (x) => Math.round(x * 1e4) / 1e4;
 
 export const mode = () => (DRY ? "dry_run" : "live");
 export const walletPubkey = () => (chain.wallet() ? chain.wallet().publicKey.toBase58() : null);
+// $REMORA by CA (when REMORA_CA is set) or by symbol, so the dev wallet never buys or sells it even before the CA is set.
+const isRemora = (mint, sym) => (!!config.remoraCa && mint === config.remoraCa) || String(sym || "").replace(/^\$/, "").toUpperCase() === "REMORA";
+
+// Live buy size: only the claimed-fee pot, capped by max trade, and never dipping into non-fee wallet SOL.
+async function planLiveBuy() {
+  const walletLamports = feepot.toLamports(await chain.solBalance());
+  return feepot.planLiveStake({
+    potLamports: feepot.feePotLamports(), walletLamports,
+    reserveLamports: feepot.toLamports(config.solReserve), devReserveLamports: feepot.toLamports(config.devReserveSol),
+    maxTradeLamports: feepot.toLamports(config.maxTradeSol), minTradeLamports: feepot.toLamports(config.minTradeSol),
+  });
+}
 
 // Mark-to-market value of a position in SOL. Uses an executable Jupiter sell quote when we know
 // the raw token amount; falls back to USD price ratio from DexScreener/GeckoTerminal.
@@ -24,16 +37,18 @@ async function markSol(p) {
 
 let claimBusy = false;
 async function claimFees() {
-  if (DRY || claimBusy || Date.now() - state.lastClaimAt < config.claimIntervalMs) return;
-  claimBusy = true;
+  if (DRY || claimBusy || tradeBusy || Date.now() - state.lastClaimAt < config.claimIntervalMs) return;
+  claimBusy = true; tradeBusy = true;
   state.lastClaimAt = Date.now();
   try {
-    const before = await chain.solBalance();
+    const beforeL = await chain.solBalanceLamports();
     const sig = await chain.collectCreatorFee();
-    const after = await chain.solBalance();
-    const got = Math.max(0, after - before);
+    const afterL = await chain.solBalanceLamports();
+    const gotL = Math.max(0, afterL - beforeL);
+    const got = gotL / LAMPORTS;
     log("claim tx " + chain.solscan(sig) + " netted " + got.toFixed(4) + " SOL");
-    if (got > 0) {
+    if (gotL > 0) {
+      feepot.addClaim(gotL); // fee-pot rule: only claimed creator fees fund live buys
       state.feesClaimedSol = r4(state.feesClaimedSol + got);
       state.claimedCount++; state.lastFeeAt = Date.now();
       state.feeClaims.unshift({ time: new Date().toISOString(), amountSol: r4(got), txSig: sig });
@@ -41,10 +56,10 @@ async function claimFees() {
       log("claimed " + got.toFixed(4) + " SOL creator fees");
       addTrade({ kind: "claim", at: new Date().toISOString(), sol: r4(got), sig, url: chain.solscan(sig) });
     }
-    state.walletSol = r4(after); state.walletAt = Date.now();
+    state.walletSol = r4(afterL / LAMPORTS); state.walletAt = Date.now();
   } catch (e) {
     log("fee claim skipped: " + e.message.slice(0, 160), "warn");
-  } finally { claimBusy = false; }
+  } finally { claimBusy = false; tradeBusy = false; }
 }
 
 // Real on-chain numbers for the site: wallet SOL and unclaimed creator fees. Live mode only, never faked.
@@ -65,9 +80,14 @@ async function refreshVault() {
 }
 
 async function enter(leader) {
-  const stake = DRY
-    ? Math.min(config.paperStakeSol, config.maxTradeSol)
-    : Math.min(config.maxTradeSol, state.vaultSol - config.solReserve);
+  if (!DRY && isRemora(leader.mint, leader.sym)) { log("leader is $REMORA, dev wallet never buys $REMORA, skipping", "warn"); return; }
+  let stake, plan = null;
+  if (DRY) stake = Math.min(config.paperStakeSol, config.maxTradeSol);
+  else {
+    plan = await planLiveBuy();
+    if (!plan.ok) { log(plan.reason); return; }
+    stake = plan.stakeLamports / LAMPORTS;
+  }
   if (stake < config.minTradeSol) { log("vault " + state.vaultSol.toFixed(3) + " SOL below min stake, waiting for fees"); return; }
   const entryPriceUsd = leader.priceUsd || (await priceUsd(leader.mint));
   const p = { id: Date.now().toString(36), mint: leader.mint, sym: leader.sym, pool: leader.pool, url: leader.url, entrySol: r4(stake), entryPriceUsd,
@@ -76,10 +96,19 @@ async function enter(leader) {
     try { const q = await chain.jupQuote(SOL_MINT, leader.mint, BigInt(Math.floor(stake * LAMPORTS))); p.tokensRaw = q.outAmount; p.route = "jupiter quote"; }
     catch { p.route = "price feed"; }
   } else {
+    const solBefore = await chain.solBalanceLamports();
     const before = (await chain.tokenHoldings(leader.mint)).total;
     const r = await chain.buyWithSol(leader.mint, stake);
     const after = (await chain.tokenHoldings(leader.mint)).total;
-    p.tokensRaw = String(after - before); p.route = r.route; p.entrySig = r.sig;
+    const solAfter = await chain.solBalanceLamports();
+    const bought = after > before ? after - before : 0n;
+    p.tokensRaw = String(bought); p.route = r.route; p.entrySig = r.sig; p.feeFunded = true;
+    const spent = Math.max(0, solBefore - solAfter);
+    const debited = feepot.recordBuy({ id: p.id, mint: p.mint, spentLamports: spent, stakeLamports: plan.stakeLamports, tokensRaw: p.tokensRaw });
+    p.spentSol = r4(spent / LAMPORTS);
+    if (spent > 0) p.entrySol = r4(spent / LAMPORTS);
+    log("fee pot: bought $" + p.sym + ", spent " + (spent / LAMPORTS).toFixed(6) + " SOL, pot debited " + (debited / LAMPORTS).toFixed(6) + " SOL, pot now " + feepot.feePotSol().toFixed(6) + " SOL");
+    if (bought === 0n) log("buy of $" + p.sym + " shows 0 tokens received; position will not be sold automatically", "warn");
   }
   state.activePosition = p; state.latchesRun++;
   log((DRY ? "[paper] " : "") + "latched $" + p.sym + " " + stake.toFixed(3) + " SOL via " + p.route + " (+" + leader.h1.toFixed(1) + "% 5m, " + leader.globalFeesSol + " SOL global fees) " + (p.entrySig ? chain.solscan(p.entrySig) : ""));
@@ -89,10 +118,24 @@ async function enter(leader) {
 async function exit(p, reason, markSolNow) {
   let exitSol = markSolNow, sig = null, route = "paper";
   if (!DRY) {
-    const before = await chain.solBalance();
-    const r = await chain.sellAll(p.mint);
-    sig = r.sig; route = r.route;
-    exitSol = (await chain.solBalance()) - before;
+    if (isRemora(p.mint, p.sym)) throw new Error("refusing to sell $REMORA on the dev wallet");
+    const held = (await chain.tokenHoldings(p.mint)).total;
+    const sellRaw = feepot.sellableRaw({ mint: p.mint, positionTokensRaw: p.tokensRaw, walletTokensRaw: held, remoraCa: config.remoraCa });
+    if (sellRaw <= 0n) {
+      // Nothing the bot bought is left (or amount unknown). Close the books without selling anything.
+      log("no bot-bought $" + p.sym + " tokens to sell (held " + held + ", position " + p.tokensRaw + "), closing position without a sell", "warn");
+      exitSol = 0; route = "none";
+    } else {
+      if (held > sellRaw) log("wallet holds " + held + " $" + p.sym + " raw but bot bought " + sellRaw + ", selling only the bot's tokens");
+      const before = await chain.solBalanceLamports();
+      const r = await chain.sellAmount(p.mint, sellRaw);
+      sig = r.sig; route = r.route;
+      const received = (await chain.solBalanceLamports()) - before;
+      exitSol = received / LAMPORTS;
+      feepot.recordSell({ id: p.id, receivedLamports: received });
+      log("fee pot: sold $" + p.sym + ", received " + exitSol.toFixed(6) + " SOL back to pot, pot now " + feepot.feePotSol().toFixed(6) + " SOL");
+    }
+    if (route === "none") feepot.recordSell({ id: p.id, receivedLamports: 0 });
   }
   const pnl = r4(exitSol - p.entrySol);
   state.realizedPnlSol = r4(state.realizedPnlSol + pnl);
@@ -208,7 +251,13 @@ export async function tick() {
     if (!state.activePosition && L) {
       const cd = state.cooldowns[L.mint];
       if (cd && Date.now() - cd < config.reentryCooldownMs) log("$" + L.sym + " on cooldown, skipping");
-      else await enter(L);
+      else {
+        for (let i = 0; i < 100 && tradeBusy; i++) await new Promise((r) => setTimeout(r, 200));
+        if (!tradeBusy && !state.activePosition) {
+          tradeBusy = true;
+          try { await enter(L); } finally { tradeBusy = false; }
+        }
+      }
     } else if (state.activePosition && L && config.rotateEnabled) {
       const ev = rotationEval(state.activePosition, L, state.radar);
       if (ev.different && ev.outperforms && !ev.minHoldMet) log("$" + L.sym + " (" + sgn(L.h1) + " 5m) outperforms held $" + state.activePosition.sym + " (" + sgn(ev.heldH1) + " 5m), rotating after " + config.rotateMinHoldSec + "s min hold");

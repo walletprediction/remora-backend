@@ -17,6 +17,10 @@ export const solscan = (sig) => (sig ? "https://solscan.io/tx/" + sig : null);
 export async function solBalance() {
   return (await conn.getBalance(wallet().publicKey, "confirmed")) / LAMPORTS_PER_SOL;
 }
+// Exact wallet balance in lamports (integer), for fee-pot accounting.
+export async function solBalanceLamports() {
+  return await conn.getBalance(wallet().publicKey, "confirmed");
+}
 
 // Unclaimed pump.fun creator fees sitting in this wallet's creator vault PDA (SOL). null if not readable.
 const PUMP_PROGRAM = new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
@@ -93,17 +97,34 @@ export async function buyWithSol(mint, sol) {
   }
 }
 
-// Sell the full balance of a mint back to SOL.
+// Sell the full balance of a mint back to SOL. Kept for reference; the engine uses sellAmount so it
+// never sells tokens the bot did not buy.
 export async function sellAll(mint) {
   const { total } = await tokenHoldings(mint);
-  if (total === 0n) throw new Error("nothing to sell");
+  return sellAmount(mint, total);
+}
+
+// Sell exactly `amountRaw` raw tokens of a mint back to SOL. Never sells more than the wallet holds.
+export async function sellAmount(mint, amountRaw) {
+  const held = await tokenHoldings(mint);
+  const total = held.total;
+  let amount = BigInt(amountRaw);
+  if (amount > total) amount = total;
+  if (amount <= 0n) throw new Error("nothing to sell");
   try {
-    const q = await jupQuote(mint, SOL_MINT, total);
-    return { sig: await jupSwap(q), route: "jupiter" };
+    const q = await jupQuote(mint, SOL_MINT, amount);
+    return { sig: await jupSwap(q), route: "jupiter", soldRaw: amount.toString() };
   } catch (e) {
-    const sig = await pumpLocal({ action: "sell", mint, amount: "100%", denominatedInSol: "false", slippage: Math.round(config.slippageBps / 100), pool: "auto" });
-    return { sig, route: "pumpportal", jupErr: e.message };
+    // PumpPortal takes UI tokens (not raw) when denominatedInSol is false; "100%" only if selling everything held.
+    const dec = held.accts[0]?.decimals ?? 6;
+    const ui = amount === total ? "100%" : uiAmount(amount, dec);
+    const sig = await pumpLocal({ action: "sell", mint, amount: ui, denominatedInSol: "false", slippage: Math.round(config.slippageBps / 100), pool: "auto" });
+    return { sig, route: "pumpportal", soldRaw: amount.toString(), jupErr: e.message };
   }
+}
+function uiAmount(raw, dec) {
+  const s = raw.toString().padStart(dec + 1, "0");
+  return dec ? s.slice(0, -dec) + "." + s.slice(-dec) : s;
 }
 
 // Burn exactly 'amount' raw tokens of mint from the bot wallet (SPL or Token-2022).
