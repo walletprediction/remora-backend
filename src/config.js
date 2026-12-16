@@ -22,6 +22,7 @@ export const config = {
   minVol1hUsd: num("MIN_VOL_1H_USD", 5_000),
   minLiqUsd: num("MIN_LIQ_USD", 8_000),
   maxH1Pct: num("MAX_H1_PCT", 5_000),
+  minGlobalFeesSol: num("MIN_GLOBAL_FEES_SOL", 3), // fake-chart filter: total global fees paid (Jupiter fees, SOL)
   reentryCooldownMs: num("REENTRY_COOLDOWN_MS", 3_600_000),
 
   // Position rules

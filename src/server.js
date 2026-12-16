@@ -35,7 +35,7 @@ function feesBlock(usd) {
   };
 }
 
-const pick = (c) => ({ symbol: c.sym, name: c.name || c.sym, mint: c.mint, imageUrl: c.img || null, change1h: c.h1, volume1h: c.vol, liquidityUsd: c.liq, marketCap: c.mc, pairUrl: c.url, ageH: c.ageH ?? null });
+const pick = (c) => ({ symbol: c.sym, name: c.name || c.sym, mint: c.mint, imageUrl: c.img || null, change1h: c.h1, change5m: c.m5 ?? c.h1, window: "5m", globalFeesSol: c.globalFeesSol ?? null, graduated: c.graduated ?? null, volume1h: c.vol, volume5m: c.vol, liquidityUsd: c.liq, marketCap: c.mc, pairUrl: c.url, ageH: c.ageH ?? null });
 function rotationBlock() {
   const ev = engine.rotationEval();
   return { enabled: config.rotateEnabled, minHoldSec: config.rotateMinHoldSec, leadDeltaPct: config.rotateLeadDeltaPct, droppedMinH1: config.rotateDroppedMinH1,
@@ -48,7 +48,7 @@ function nextTargetBlock() {
   const funded = !DRY && state.walletSol - config.solReserve >= config.minTradeSol;
   const ev = P ? engine.rotationEval(P, L) : null;
   const holding = P ? { symbol: P.sym, mint: P.mint, pnlPct: P.pnlPct, entrySol: P.entrySol, openedAt: P.openedAt, paper: DRY, pairUrl: P.url } : null;
-  if (!L) return { state: "none", symbol: null, statusText: "No coin is up this hour. Holding.", holding };
+  if (!L) return { state: "none", symbol: null, statusText: "No eligible coin is up in the last 5 minutes. Holding.", holding };
   const sameAsHeld = P && P.mint === L.mint;
   let statusText;
   if (P) {
@@ -66,7 +66,7 @@ app.get("/api/status", async (_q, res) => { const usd = await getSolUsd(); res.j
   mode: engine.mode(), paused: config.paused, remoraCa: config.remoraCa || null, walletPubkey: engine.walletPubkey(),
   vaultSol: state.vaultSol, feesClaimedSol: state.feesClaimedSol, realizedPnlSol: state.realizedPnlSol, buybackSol: state.buybackSol,
   remoraBurned: state.remoraBurned, latchesRun: state.latchesRun, wins: state.wins, losses: state.losses,
-  rules: { takeProfitPct: config.takeProfitPct, stopLossPct: config.stopLossPct, maxHoldMs: config.maxHoldMs, minVol1hUsd: config.minVol1hUsd, minLiqUsd: config.minLiqUsd, maxPairAgeH: config.maxPairAgeH },
+  rules: { window: "5m", minGlobalFeesSol: config.minGlobalFeesSol, graduatedOnly: true, claimIntervalMs: config.claimIntervalMs, takeProfitPct: config.takeProfitPct, stopLossPct: config.stopLossPct, maxHoldMs: config.maxHoldMs, minVol1hUsd: config.minVol1hUsd, minLiqUsd: config.minLiqUsd, maxPairAgeH: config.maxPairAgeH },
   currentLeader: state.currentLeader, lastScan: state.lastScan, activePosition: state.activePosition,
   recentTrades: state.trades.slice(0, 10), logs: state.logs.slice(0, 30), updatedAt: new Date().toISOString(),
 }); });

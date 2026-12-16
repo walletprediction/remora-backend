@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Remora ($REMORA) autonomous past-hour leader trading engine",
+  "description": "Remora ($REMORA) autonomous 5m leader trading engine",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"

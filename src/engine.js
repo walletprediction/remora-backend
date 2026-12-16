@@ -82,7 +82,7 @@ async function enter(leader) {
     p.tokensRaw = String(after - before); p.route = r.route; p.entrySig = r.sig;
   }
   state.activePosition = p; state.latchesRun++;
-  log((DRY ? "[paper] " : "") + "latched $" + p.sym + " " + stake.toFixed(3) + " SOL via " + p.route + " (+" + leader.h1.toFixed(1) + "% 1h) " + (p.entrySig ? chain.solscan(p.entrySig) : ""));
+  log((DRY ? "[paper] " : "") + "latched $" + p.sym + " " + stake.toFixed(3) + " SOL via " + p.route + " (+" + leader.h1.toFixed(1) + "% 5m, " + leader.globalFeesSol + " SOL global fees) " + (p.entrySig ? chain.solscan(p.entrySig) : ""));
   save();
 }
 
@@ -149,9 +149,9 @@ async function monitor() {
 }
 
 // ---- Leader rotation ----
-// While holding P, if a different coin L is #1 on the 1h radar, rotate when:
+// While holding P, if a different coin L is #1 on the 5m radar, rotate when:
 //  - the position has been held at least ROTATE_MIN_HOLD_SEC, and
-//  - L's 1h move beats P's live 1h move by at least ROTATE_LEAD_DELTA_PCT points (and L is up on the hour),
+//  - L's 5m move beats P's live 5m move by at least ROTATE_LEAD_DELTA_PCT points (and L is up in the last 5m),
 //    OR P has dropped out of the radar top 3 while L is up at least ROTATE_DROPPED_MIN_H1% on the hour.
 const sgn = (x) => (x == null ? "n/a" : (x >= 0 ? "+" : "") + Number(x).toFixed(1) + "%");
 export function rotationEval(P = state.activePosition, L = state.currentLeader, ranked = state.radar || [], now = Date.now()) {
@@ -197,10 +197,12 @@ export async function tick() {
     await refreshVault();
     const s = await scan();
     state.lastScan = { source: s.source, pairsSeen: s.pairsSeen, unique: s.unique, clean: s.clean, rejected: s.rejected, ms: s.ms, at: s.scannedAt,
-      top: s.candidates.slice(0, 8).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, h1: c.h1, vol: Math.round(c.vol), liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img })) };
+      window: "5m", minGlobalFeesSol: config.minGlobalFeesSol,
+      top: s.candidates.slice(0, 8).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, h1: c.h1, m5: c.m5, vol: Math.round(c.vol), liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img, globalFeesSol: c.globalFeesSol, graduated: true })),
+      eligible: (s.eligible || []).slice(0, 25).map((c) => ({ sym: c.sym, name: c.name, mint: c.mint, m5: r4(c.m5), globalFeesSol: c.globalFeesSol, graduated: true, onchainCurveComplete: c.onchainComplete, launchpad: c.launchpad, graduatedAt: c.graduatedAt, liq: Math.round(c.liq), mc: Math.round(c.mc), ageH: r4(c.ageH), url: c.url, img: c.img, buyable: !!c.buyable, skip: c.skip || null })) };
     const L = s.leader;
     state.radar = s.ranked || [];
-    state.currentLeader = L ? { sym: L.sym, name: L.name, pool: L.pool, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd } : null;
+    state.currentLeader = L ? { sym: L.sym, name: L.name, pool: L.pool, mint: L.mint, h1: L.h1, vol: Math.round(L.vol), liq: Math.round(L.liq), mc: Math.round(L.mc), ageH: r4(L.ageH), url: L.url, img: L.img, priceUsd: L.priceUsd, m5: L.m5, globalFeesSol: L.globalFeesSol, graduated: true } : null;
     log(L ? "leader $" + L.sym + " +" + L.h1.toFixed(1) + "% 5m, $" + Math.round(L.vol / 1000) + "K vol (" + s.clean + "/" + s.unique + " clean)" : "no clean recent coin is up in the last 5 minutes, holding");
     if (config.paused) return;
     if (!state.activePosition && L) {
@@ -209,7 +211,7 @@ export async function tick() {
       else await enter(L);
     } else if (state.activePosition && L && config.rotateEnabled) {
       const ev = rotationEval(state.activePosition, L, state.radar);
-      if (ev.different && ev.outperforms && !ev.minHoldMet) log("$" + L.sym + " (" + sgn(L.h1) + " 1h) outperforms held $" + state.activePosition.sym + " (" + sgn(ev.heldH1) + " 1h), rotating after " + config.rotateMinHoldSec + "s min hold");
+      if (ev.different && ev.outperforms && !ev.minHoldMet) log("$" + L.sym + " (" + sgn(L.h1) + " 5m) outperforms held $" + state.activePosition.sym + " (" + sgn(ev.heldH1) + " 5m), rotating after " + config.rotateMinHoldSec + "s min hold");
       else if (ev.shouldRotate) {
         // Let an in-flight monitor pass (TP/SL/time exit) finish first.
         for (let i = 0; i < 100 && tradeBusy; i++) await new Promise((r) => setTimeout(r, 200));
@@ -228,7 +230,7 @@ export async function tick() {
 }
 
 export function start() {
-  log("engine online in " + mode().toUpperCase() + (DRY ? " (paper " + config.paperStakeSol + " SOL stake)" : " wallet " + short(walletPubkey())) +
+  log("engine online, 5m leader, graduated pump.fun only, min " + config.minGlobalFeesSol + " SOL global fees, claim every " + Math.round(config.claimIntervalMs / 1000) + "s live, in " + mode().toUpperCase() + (DRY ? " (paper " + config.paperStakeSol + " SOL stake)" : " wallet " + short(walletPubkey())) +
     ", TP +" + config.takeProfitPct + "% SL " + config.stopLossPct + "% max hold " + Math.round(config.maxHoldMs / 60000) + "m" +
     (config.rotateEnabled ? ", rotate after " + config.rotateMinHoldSec + "s when #1 leads by " + config.rotateLeadDeltaPct + " pts" : ", rotation off"));
   tick(); refreshWallet();
